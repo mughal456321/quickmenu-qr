@@ -8,6 +8,9 @@ type RestaurantRow = {
   default_language: string;
   currency: string;
   order_counter: number;
+  address: string | null;
+  latitude: string | null;
+  longitude: string | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -20,13 +23,16 @@ export function mapRestaurant(row: RestaurantRow): Restaurant {
     defaultLanguage: row.default_language,
     currency: row.currency,
     orderCounter: row.order_counter,
+    address: row.address,
+    latitude: row.latitude === null ? null : Number(row.latitude),
+    longitude: row.longitude === null ? null : Number(row.longitude),
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   };
 }
 
 const COLUMNS =
-  "id, name, slug, default_language, currency, order_counter, created_at, updated_at";
+  "id, name, slug, default_language, currency, order_counter, address, latitude, longitude, created_at, updated_at";
 
 export interface CreateRestaurantInput {
   name: string;
@@ -68,6 +74,9 @@ export interface UpdateRestaurantInput {
   name?: string;
   defaultLanguage?: string;
   currency?: string;
+  address?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export async function update(
@@ -75,15 +84,31 @@ export async function update(
   patch: UpdateRestaurantInput,
   client?: Queryable
 ): Promise<Restaurant | null> {
+  // Every field is optional: `undefined` leaves the column alone, `null` clears
+  // it. That distinction matters for removing a location.
+  const values: unknown[] = [id];
+  const sets: string[] = [];
+  const assign = (column: string, value: unknown): void => {
+    if (value === undefined) return;
+    values.push(value);
+    sets.push(`${column} = $${values.length}`);
+  };
+
+  assign("name", patch.name);
+  assign("default_language", patch.defaultLanguage);
+  assign("currency", patch.currency);
+  assign("address", patch.address);
+  assign("latitude", patch.latitude);
+  assign("longitude", patch.longitude);
+
+  if (sets.length === 0) return getById(id, client);
+
   const { rows } = await db(client).query<RestaurantRow>(
     `UPDATE restaurants
-        SET name = COALESCE($2, name),
-            default_language = COALESCE($3, default_language),
-            currency = COALESCE($4, currency),
-            updated_at = now()
+        SET ${sets.join(", ")}, updated_at = now()
       WHERE id = $1
       RETURNING ${COLUMNS}`,
-    [id, patch.name ?? null, patch.defaultLanguage ?? null, patch.currency ?? null]
+    values
   );
   return rows[0] ? mapRestaurant(rows[0]) : null;
 }

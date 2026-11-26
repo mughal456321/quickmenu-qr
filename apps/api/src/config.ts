@@ -68,13 +68,20 @@ const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().optional().default(""),
   CLOUDINARY_API_SECRET: z.string().optional().default(""),
   TRANSLATION_PROVIDER: z
-    .enum(["fake", "google", "libretranslate"])
+    .enum(["fake", "google", "libretranslate", "gemini"])
     .default("fake"),
   TRANSLATION_API_KEY: z.string().optional().default(""),
+  GEMINI_API_KEY: z.string().optional().default(""),
+  GEMINI_MODEL: z.string().optional().default("gemini-2.0-flash"),
+  GEMINI_DAILY_CALL_LIMIT: z.coerce.number().int().min(0).default(500),
   MAIL_TRANSPORT: z.enum(["console", "smtp"]).default("console"),
+  MAIL_FROM: z.string().optional().default("QuickMenu QR <no-reply@quickmenu.local>"),
   SMTP_HOST: z.string().optional().default(""),
   SMTP_PORT: z.coerce.number().int().optional().default(0),
   SMTP_USER: z.string().optional().default(""),
+  // `SMTP_PASS` is the name used by the Week 8 brief; `SMTP_PASSWORD` stays for
+  // existing deployments. The mailer accepts either.
+  SMTP_PASS: z.string().optional().default(""),
   SMTP_PASSWORD: z.string().optional().default(""),
   REDIS_URL: z.string().optional(),
   SENTRY_DSN: z.string().optional(),

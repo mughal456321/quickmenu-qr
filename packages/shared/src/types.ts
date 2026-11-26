@@ -61,6 +61,9 @@ export interface Restaurant {
   defaultLanguage: string;
   currency: string;
   orderCounter: number;
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -254,8 +257,21 @@ export interface PublicMenuCategory {
   items: PublicMenuItem[];
 }
 
+export interface PublicMenuLocation {
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  /** Ready-to-open Google Maps link, built server-side (08A Part D). */
+  directionsUrl: string;
+}
+
 export interface PublicMenu {
-  restaurant: { name: string; currency: string; defaultLanguage: string };
+  restaurant: {
+    name: string;
+    currency: string;
+    defaultLanguage: string;
+    location: PublicMenuLocation | null;
+  };
   table: { id: string; number: string };
   language: string;
   categories: PublicMenuCategory[];
@@ -352,6 +368,35 @@ export interface TableWithLinks extends RestaurantTable {
 export interface MenuItemAvailability {
   id: string;
   isAvailable: boolean;
+}
+
+/** 08A Part G: batch responses list exactly what changed. */
+export interface BatchPriceChange {
+  id: string;
+  basePrice: number;
+}
+
+export interface BatchCategoryChange {
+  id: string;
+  categoryId: string;
+}
+
+export interface BatchDeleteResult {
+  deleted: string[];
+}
+
+export interface CsvImportError {
+  /** 1-based file row, counting the header as row 1. */
+  row: number;
+  field: string;
+  issue: string;
+}
+
+export interface CsvImportResult {
+  dryRun: boolean;
+  rows: number;
+  imported: number;
+  errors: CsvImportError[];
 }
 
 /** Owner-facing order detail with its status timeline (FR-31). */

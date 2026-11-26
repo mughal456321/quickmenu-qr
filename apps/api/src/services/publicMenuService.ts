@@ -19,6 +19,24 @@ export interface PublicMenuResult {
   warnings: string[];
 }
 
+/**
+ * Google Maps URL scheme (08A Part D): coordinates win, address is the fallback,
+ * no API key and no cost.
+ */
+export function buildDirectionsUrl(location: {
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+}): string | null {
+  if (location.latitude !== null && location.longitude !== null) {
+    return `https://www.google.com/maps/search/?api=1&query=${location.latitude},${location.longitude}`;
+  }
+  if (location.address) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location.address)}`;
+  }
+  return null;
+}
+
 /** Cloudinary delivery transformation (FR-22): small, auto format/quality. */
 function transformedImageUrl(url: string): string {
   if (!url.includes("/upload/")) return url;
@@ -85,6 +103,7 @@ export async function getMenu(
       name: restaurant.name,
       currency: restaurant.currency,
       defaultLanguage: restaurant.defaultLanguage,
+      location: locationFor(restaurant),
     },
     table: { id: table.id, number: table.tableNumber },
     language,
@@ -99,6 +118,21 @@ export async function getMenu(
 /** FR-20: the supported language list with native names and RTL flags. */
 export function getLanguages(): LanguageOption[] {
   return SUPPORTED_LANGUAGES.map((language) => ({ ...language }));
+}
+
+function locationFor(restaurant: {
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+}): PublicMenu["restaurant"]["location"] {
+  const url = buildDirectionsUrl(restaurant);
+  if (!url) return null;
+  return {
+    address: restaurant.address,
+    latitude: restaurant.latitude,
+    longitude: restaurant.longitude,
+    directionsUrl: url,
+  };
 }
 
 function mapCategory(category: Awaited<ReturnType<typeof menuItems.getMenu>>[number]): PublicMenuCategory {

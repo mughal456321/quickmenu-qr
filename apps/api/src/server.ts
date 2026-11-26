@@ -17,6 +17,7 @@ import { ordersRouter } from "./routes/orders";
 import { menuRouter } from "./routes/menu";
 import { tablesRouter } from "./routes/tables";
 import { attachRealtime, closeRealtime } from "./realtime/socket";
+import { startJobs, stopJobs } from "./jobs";
 
 export function createApp(): Application {
   const app = express();
@@ -42,6 +43,8 @@ export function createApp(): Application {
   app.use(corsMiddleware);
   app.use(requestIdMiddleware);
   app.use(express.json({ limit: "100kb" }));
+  // CSV import is sent as raw text/csv (or text/plain from the browser).
+  app.use(express.text({ type: ["text/csv", "text/plain"], limit: "1mb" }));
 
   const globalLimiter: RateLimitRequestHandler = rateLimit({
     windowMs: 60_000,
@@ -84,6 +87,11 @@ export function createApp(): Application {
 
 export async function start(): Promise<void> {
   await runMigrations();
+  // Email and translation warm-up are nice-to-have: if pg-boss cannot start,
+  // keep serving traffic (email falls back to a direct send).
+  await startJobs().catch((error: unknown) => {
+    logger.warn({ err: error }, "background jobs unavailable; continuing without them");
+  });
   const app = createApp();
   const server = createServer(app);
   attachRealtime(server);
@@ -109,6 +117,7 @@ export async function start(): Promise<void> {
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, "shutting down");
     closeRealtime();
+    await stopJobs();
     server.close(async () => {
       await closePool();
       process.exit(0);

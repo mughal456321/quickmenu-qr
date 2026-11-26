@@ -184,8 +184,7 @@ export async function lookupMany(
   return result;
 }
 
-/** Upsert all provider results in one statement. */
-export async function upsertMany(
+/** Upsert all provider results in one statement. */export async function upsertMany(
   inputs: UpsertTranslationInput[],
   client?: Queryable
 ): Promise<void> {
@@ -215,4 +214,68 @@ export async function upsertMany(
       inputs.map((input) => input.translatedText),
     ]
   );
+}
+
+/** Languages this restaurant has already served (drives background prewarm). */
+export async function listLanguages(
+  restaurantId: string,
+  client?: Queryable
+): Promise<string[]> {
+  const { rows } = await db(client).query<{ language: string }>(
+    `SELECT DISTINCT language
+       FROM translations
+      WHERE restaurant_id = $1
+      ORDER BY language`,
+    [restaurantId]
+  );
+  return rows.map((row) => row.language);
+}
+
+/**
+ * `translation.purge-stale` (08A Part F.2).
+ *
+ * A row is stale when its entity is gone or its stored `source_hash` no longer
+ * matches the current source text. Postgres computes the same SHA-256 hex that
+ * `hashToken()` writes, so no text ever leaves the database.
+ */
+export async function purgeStale(client?: Queryable): Promise<number> {
+  const { rowCount } = await db(client).query(
+    `DELETE FROM translations t
+      WHERE NOT EXISTS (
+              SELECT 1
+                FROM menu_items mi
+               WHERE t.entity_type = 'item'
+                 AND t.entity_id = mi.id
+                 AND mi.restaurant_id = t.restaurant_id
+                 AND encode(
+                       sha256(convert_to(
+                         CASE WHEN t.field = 'name' THEN mi.name
+                              ELSE COALESCE(mi.description, '') END,
+                         'UTF8'
+                       )),
+                       'hex'
+                     ) = t.source_hash
+            )
+        AND NOT EXISTS (
+              SELECT 1
+                FROM categories c
+               WHERE t.entity_type = 'category'
+                 AND t.entity_id = c.id
+                 AND c.restaurant_id = t.restaurant_id
+                 AND t.field = 'name'
+                 AND encode(sha256(convert_to(c.name, 'UTF8')), 'hex') = t.source_hash
+            )
+        AND NOT EXISTS (
+              SELECT 1
+                FROM item_variants v
+                JOIN menu_items mi ON mi.id = v.item_id
+               WHERE t.entity_type = 'variant'
+                 AND t.entity_id = v.id
+                 AND mi.restaurant_id = t.restaurant_id
+                 AND t.field = 'name'
+                 AND encode(sha256(convert_to(v.name, 'UTF8')), 'hex') = t.source_hash
+            )`,
+    []
+  );
+  return rowCount ?? 0;
 }

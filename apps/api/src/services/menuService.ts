@@ -1,5 +1,9 @@
 import type {
+  BatchCategoryChange,
+  BatchDeleteResult,
+  BatchPriceChange,
   CategoryWithCount,
+  CsvImportResult,
   ItemCreateInput,
   ItemImage,
   ItemImageInput,
@@ -14,7 +18,9 @@ import type {
   VariantUpdateInput,
 } from "@quickmenu/shared";
 import { withTransaction } from "../db";
+import { fromMinor, toMinor } from "../domain/money";
 import { AppError, ConflictError, NotFoundError, ValidationError } from "../errors";
+import { schedulePrewarm } from "../jobs";
 import { menuCache } from "../lib/menuCache";
 import { emitMenuChanged } from "../lib/menuEvents";
 import {
@@ -24,9 +30,12 @@ import {
 } from "../lib/mediaStorage";
 import * as categoriesRepo from "../repositories/categories";
 import * as menuItemsRepo from "../repositories/menuItems";
+import { menuToCsv, parseMenuCsv } from "./menuCsv";
 
 function invalidate(restaurantId: string): void {
   menuCache.invalidate(restaurantId);
+  // Warm translations shortly after the edit settles (30-second debounce).
+  schedulePrewarm(restaurantId);
 }
 
 function changed(restaurantId: string, itemId: string, isAvailable: boolean): void {
@@ -36,9 +45,10 @@ function changed(restaurantId: string, itemId: string, isAvailable: boolean): vo
 
 async function requireCategory(
   restaurantId: string,
-  categoryId: string
+  categoryId: string,
+  client?: Parameters<typeof categoriesRepo.getById>[2]
 ): Promise<void> {
-  const category = await categoriesRepo.getById(restaurantId, categoryId);
+  const category = await categoriesRepo.getById(restaurantId, categoryId, client);
   if (!category) throw new NotFoundError("Category not found.");
 }
 
@@ -357,4 +367,241 @@ export async function deleteImage(restaurantId: string, imageId: string): Promis
   await menuItemsRepo.deleteImageById(restaurantId, imageId);
   await deleteImageQuietly(image.publicId);
   invalidate(restaurantId);
+}
+
+/* ------------------------------------------------------------------ */
+/* Batch operations (08A Part G)                                      */
+/* ------------------------------------------------------------------ */
+
+function uniqueIds(ids: string[]): string[] {
+  return [...new Set(ids)];
+}
+
+/**
+ * Every id must belong to the caller's restaurant; a missing one (including an
+ * id from another tenant) returns 404 and nothing is written.
+ */
+async function requireBatchItems(
+  restaurantId: string,
+  ids: string[],
+  client?: Parameters<typeof menuItemsRepo.getManyByIds>[2]
+): Promise<MenuItemWithDetails[]> {
+  const items = await menuItemsRepo.getManyByIds(restaurantId, ids, client);
+  if (items.length !== ids.length) {
+    throw new NotFoundError("One or more menu items were not found.");
+  }
+  return items;
+}
+
+/** One cache invalidation plus one socket event per item (Part G). */
+function afterBatch(
+  restaurantId: string,
+  changes: Array<{ id: string; isAvailable: boolean }>
+): void {
+  invalidate(restaurantId);
+  for (const change of changes) {
+    emitMenuChanged({
+      restaurantId,
+      itemId: change.id,
+      isAvailable: change.isAvailable,
+    });
+  }
+}
+
+export async function batchAvailability(
+  restaurantId: string,
+  ids: string[],
+  isAvailable: boolean
+): Promise<MenuItemAvailability[]> {
+  const unique = uniqueIds(ids);
+  await withTransaction(async (client) => {
+    await requireBatchItems(restaurantId, unique, client);
+    const updated = await menuItemsRepo.setAvailabilityMany(
+      restaurantId,
+      unique,
+      isAvailable,
+      client
+    );
+    if (updated !== unique.length) {
+      throw new NotFoundError("One or more menu items were not found.");
+    }
+  });
+
+  afterBatch(
+    restaurantId,
+    unique.map((id) => ({ id, isAvailable }))
+  );
+  return unique.map((id) => ({ id, isAvailable }));
+}
+
+export async function batchPrice(
+  restaurantId: string,
+  ids: string[],
+  mode: "percent" | "fixed",
+  value: number
+): Promise<BatchPriceChange[]> {
+  const unique = uniqueIds(ids);
+
+  const changes = await withTransaction(async (client) => {
+    const items = await requireBatchItems(restaurantId, unique, client);
+    const problems: Array<{ field: string; issue: string }> = [];
+
+    const priced = items.map((item) => {
+      const currentMinor = toMinor(item.basePrice.toFixed(2));
+      let nextMinor: number;
+      if (mode === "percent") {
+        // Percent is applied in basis points on integer minor units.
+        const basisPoints = Math.round(value * 100);
+        nextMinor = Math.round((currentMinor * (10_000 + basisPoints)) / 10_000);
+      } else {
+        nextMinor = currentMinor + Math.round(value * 100);
+      }
+      if (nextMinor < 0) {
+        problems.push({
+          field: `items.${item.id}.basePrice`,
+          issue: "The new price would be below 0.",
+        });
+      }
+      return { id: item.id, minor: nextMinor };
+    });
+
+    if (problems.length > 0) {
+      throw new ValidationError("One or more fields are invalid.", problems);
+    }
+
+    const updated = await menuItemsRepo.updatePrices(
+      restaurantId,
+      priced.map((entry) => ({ id: entry.id, basePrice: fromMinor(entry.minor) })),
+      client
+    );
+    if (updated !== priced.length) {
+      throw new NotFoundError("One or more menu items were not found.");
+    }
+    return priced.map((entry) => ({ id: entry.id, basePrice: Number(fromMinor(entry.minor)) }));
+  });
+
+  afterBatch(
+    restaurantId,
+    changes.map((change) => ({ id: change.id, isAvailable: true }))
+  );
+  return changes;
+}
+
+export async function batchMove(
+  restaurantId: string,
+  ids: string[],
+  categoryId: string
+): Promise<BatchCategoryChange[]> {
+  const unique = uniqueIds(ids);
+  await withTransaction(async (client) => {
+    await requireCategory(restaurantId, categoryId, client);
+    await requireBatchItems(restaurantId, unique, client);
+    const updated = await menuItemsRepo.moveMany(restaurantId, unique, categoryId, client);
+    if (updated !== unique.length) {
+      throw new NotFoundError("One or more menu items were not found.");
+    }
+  });
+
+  afterBatch(
+    restaurantId,
+    unique.map((id) => ({ id, isAvailable: true }))
+  );
+  return unique.map((id) => ({ id, categoryId }));
+}
+
+export async function batchDelete(
+  restaurantId: string,
+  ids: string[]
+): Promise<BatchDeleteResult> {
+  const unique = uniqueIds(ids);
+  await withTransaction(async (client) => {
+    await requireBatchItems(restaurantId, unique, client);
+    const deleted = await menuItemsRepo.deleteMany(restaurantId, unique, client);
+    if (deleted !== unique.length) {
+      throw new NotFoundError("One or more menu items were not found.");
+    }
+  });
+
+  afterBatch(
+    restaurantId,
+    unique.map((id) => ({ id, isAvailable: false }))
+  );
+  return { deleted: unique };
+}
+
+/* ------------------------------------------------------------------ */
+/* CSV export and import (08A Part G)                                 */
+/* ------------------------------------------------------------------ */
+
+export async function exportMenuCsv(restaurantId: string): Promise<string> {
+  return menuToCsv(await menuItemsRepo.getFullMenu(restaurantId));
+}
+
+/**
+ * Dry run returns per-row errors and writes nothing. A real run is all or
+ * nothing: any invalid row rejects the whole file before the first insert.
+ */
+export async function importMenuCsv(
+  restaurantId: string,
+  csv: string,
+  dryRun: boolean
+): Promise<CsvImportResult> {
+  const categories = await categoriesRepo.listByRestaurant(restaurantId);
+  const parsed = parseMenuCsv(csv, categories);
+
+  if (dryRun) {
+    return {
+      dryRun: true,
+      rows: parsed.totalRows,
+      imported: 0,
+      errors: parsed.errors,
+    };
+  }
+
+  if (parsed.errors.length > 0) {
+    throw new ValidationError(
+      "The CSV file has errors; nothing was imported.",
+      parsed.errors.map((error) => ({
+        field: `row ${error.row}.${error.field}`,
+        issue: error.issue,
+      }))
+    );
+  }
+
+  const itemIds = await withTransaction(async (client) => {
+    const created: string[] = [];
+    for (const row of parsed.rows) {
+      const item = await menuItemsRepo.create(
+        restaurantId,
+        {
+          categoryId: row.input.categoryId,
+          name: row.input.name,
+          description: row.input.description ?? null,
+          basePrice: row.input.basePrice,
+          isAvailable: row.input.isAvailable,
+          dietaryTags: row.input.dietaryTags,
+          allergens: row.input.allergens,
+          displayOrder: row.input.displayOrder,
+        },
+        client
+      );
+      for (const [index, variant] of (row.input.variants ?? []).entries()) {
+        await menuItemsRepo.addVariant(
+          restaurantId,
+          item.id,
+          { ...variant, displayOrder: variant.displayOrder ?? index },
+          client
+        );
+      }
+      created.push(item.id);
+    }
+    return created;
+  });
+
+  invalidate(restaurantId);
+  for (const id of itemIds) {
+    emitMenuChanged({ restaurantId, itemId: id, isAvailable: true });
+  }
+
+  return { dryRun: false, rows: parsed.totalRows, imported: itemIds.length, errors: [] };
 }

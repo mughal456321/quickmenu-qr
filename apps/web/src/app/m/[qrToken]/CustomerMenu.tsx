@@ -413,6 +413,18 @@ export function CustomerMenu({
           table&rsquo;s order at the end.
         </p>
 
+        {menu.restaurant.location?.directionsUrl && (
+          <a
+            href={menu.restaurant.location.directionsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink2 transition hover:border-line-strong hover:text-ink"
+          >
+            <ArrowRightIcon size={13} className="rotate-[-45deg]" />
+            Directions
+          </a>
+        )}
+
         {warnings.includes("TRANSLATION_UNAVAILABLE") && (
           <p
             className="mt-3 rounded-xl bg-warn-soft px-3 py-2 text-xs leading-relaxed text-warn"
@@ -494,6 +506,21 @@ export function CustomerMenu({
             );
           })}
         </div>
+        {activeFilters > 0 && (
+          <div className="mt-1 flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setDietary([]);
+                setExclude([]);
+                clearAttempt();
+              }}
+              className="text-[12px] font-medium text-accent underline underline-offset-4"
+            >
+              Clear all filters
+            </button>
+          </div>
+        )}
       </section>
 
       {visibleCategories.length > 1 && (
@@ -821,7 +848,8 @@ export function CustomerMenu({
                 {!placing && <ArrowRightIcon size={16} className="opacity-80" />}
               </button>
               <p className="mx-auto mb-1 mt-2.5 max-w-[34ch] text-center text-[11px] leading-relaxed text-muted">
-                Prices are confirmed by the kitchen when your order is received.
+                Payment is handled at the counter. Prices are confirmed by the
+                kitchen when your order is received.
               </p>
             </div>
           </div>

@@ -38,6 +38,7 @@ beforeEach(async () => {
     sendPasswordReset: async (message) => {
       sentEmails.push(message);
     },
+    sendWelcome: async () => {},
   });
 });
 
@@ -266,6 +267,22 @@ describe("Phase 03 authentication", () => {
 
     expect(res.status).toBe(202);
     expect(sentEmails).toHaveLength(0);
+  });
+
+  it("FR-04 forgot-password still returns 202 when SMTP is down", async () => {
+    await register();
+    setMailer({
+      sendPasswordReset: async () => {
+        throw new Error("SMTP down");
+      },
+      sendWelcome: async () => {},
+    });
+
+    const res = await request(app)
+      .post(`${API}/auth/forgot-password`)
+      .send({ email: OWNER.email });
+
+    expect(res.status).toBe(202);
   });
 
   it("FR-04 resets the password, clears lockout, and burns the token", async () => {

@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CategoryWithCount,
+  CsvImportResult,
   MenuItemWithDetails,
 } from "@quickmenu/shared";
-import { ApiRequestError, apiEnvelope, apiRequest, apiVoid, formatPrice } from "../../../lib/api";
+import { ApiRequestError, apiBlob, apiEnvelope, apiRequest, apiVoid, formatPrice } from "../../../lib/api";
 import { useAuth } from "../../../lib/auth";
 import { useToast } from "../../../components/Toast";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
@@ -30,7 +31,7 @@ import { ItemDrawer } from "./ItemDrawer";
 const PAGE_SIZE = 20;
 
 interface ConfirmState {
-  kind: "category" | "force-category" | "item";
+  kind: "category" | "force-category" | "item" | "bulk-items";
   id: string;
   label: string;
   itemCount?: number;
@@ -57,6 +58,16 @@ export default function MenuBuilderPage() {
   );
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // 08A Part G: row selection, bulk actions and CSV.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkPercent, setBulkPercent] = useState("10");
+  const [bulkCategory, setBulkCategory] = useState("");
+  const [importName, setImportName] = useState<string | null>(null);
+  const [importText, setImportText] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<CsvImportResult | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const sortCategories = useCallback(
     (list: CategoryWithCount[]) =>
@@ -152,6 +163,160 @@ export default function MenuBuilderPage() {
   );
 
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const allSelected = Boolean(items?.length) && items!.every((item) => selected.has(item.id));
+
+  // Drop ids that left the page so a bulk action can never target a stale row.
+  useEffect(() => {
+    if (!items) return;
+    const visible = new Set(items.map((item) => item.id));
+    setSelected((current) => {
+      const next = new Set([...current].filter((id) => visible.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [items]);
+
+  function toggleSelected(id: string): void {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAll(): void {
+    if (!items) return;
+    setSelected(allSelected ? new Set() : new Set(items.map((item) => item.id)));
+  }
+
+  async function runBatch(
+    path: string,
+    init: RequestInit,
+    message: string
+  ): Promise<void> {
+    setBusy(true);
+    try {
+      await apiRequest(path, init);
+      toast.push(message, "success");
+      setSelected(new Set());
+      await loadItems();
+    } catch (error) {
+      if (await handleAuthError(error)) return;
+      toast.push(
+        error instanceof ApiRequestError ? error.message : "The batch action failed.",
+        "error"
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function batchAvailability(isAvailable: boolean): void {
+    void runBatch(
+      "/items/batch/availability",
+      {
+        method: "PATCH",
+        body: JSON.stringify({ ids: [...selected], isAvailable }),
+      },
+      isAvailable ? "Items marked in stock." : "Items marked out of stock."
+    );
+  }
+
+  function batchPrice(): void {
+    const value = Number(bulkPercent);
+    if (!Number.isFinite(value) || value === 0) {
+      toast.push("Enter a non-zero percentage.", "error");
+      return;
+    }
+    void runBatch(
+      "/items/batch/price",
+      {
+        method: "PATCH",
+        body: JSON.stringify({ ids: [...selected], mode: "percent", value }),
+      },
+      `Prices changed by ${value}%.`
+    );
+  }
+
+  function batchMove(): void {
+    if (!bulkCategory) {
+      toast.push("Choose a category to move the items into.", "error");
+      return;
+    }
+    void runBatch(
+      "/items/batch/move",
+      {
+        method: "POST",
+        body: JSON.stringify({ ids: [...selected], categoryId: bulkCategory }),
+      },
+      "Items moved."
+    );
+  }
+
+  async function exportCsv(): Promise<void> {
+    try {
+      const blob = await apiBlob("/menu/export.csv");
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "menu.csv";
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      if (await handleAuthError(error)) return;
+      toast.push("Could not export the menu.", "error");
+    }
+  }
+
+  async function chooseImport(event: React.ChangeEvent<HTMLInputElement>): Promise<void> {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setImportBusy(true);
+    try {
+      const text = await file.text();
+      const preview = await apiRequest<CsvImportResult>("/menu/import?dryRun=true", {
+        method: "POST",
+        headers: { "Content-Type": "text/csv" },
+        body: text,
+      });
+      setImportName(file.name);
+      setImportText(text);
+      setImportPreview(preview);
+    } catch (error) {
+      if (await handleAuthError(error)) return;
+      toast.push("Could not read that CSV file.", "error");
+    } finally {
+      setImportBusy(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  async function confirmImport(): Promise<void> {
+    if (!importText) return;
+    setImportBusy(true);
+    try {
+      const result = await apiRequest<CsvImportResult>("/menu/import", {
+        method: "POST",
+        headers: { "Content-Type": "text/csv" },
+        body: importText,
+      });
+      toast.push(`Imported ${result.imported} item(s).`, "success");
+      setImportName(null);
+      setImportText(null);
+      setImportPreview(null);
+      await loadCategories();
+      await loadItems();
+    } catch (error) {
+      if (await handleAuthError(error)) return;
+      toast.push(
+        error instanceof ApiRequestError ? error.message : "Could not import the CSV.",
+        "error"
+      );
+    } finally {
+      setImportBusy(false);
+    }
+  }
 
   async function addCategory(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -249,6 +414,15 @@ export default function MenuBuilderPage() {
         await apiVoid(`/items/${confirm.id}`, { method: "DELETE" });
         toast.push("Item deleted.", "success");
         await loadItems();
+      } else if (confirm.kind === "bulk-items") {
+        await apiRequest("/items/batch", {
+          method: "DELETE",
+          body: JSON.stringify({ ids: [...selected] }),
+        });
+        toast.push("Items deleted.", "success");
+        setSelected(new Set());
+        await loadCategories();
+        await loadItems();
       } else if (confirm.kind === "force-category") {
         await apiVoid(`/categories/${confirm.id}?force=true`, { method: "DELETE" });
         toast.push("Category and its items deleted.", "success");
@@ -337,16 +511,89 @@ export default function MenuBuilderPage() {
             Categories, items, prices, tags and availability.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setDrawerItem("new")}
-          disabled={!selectedId}
-          className={primaryButton}
-        >
-          <PlusIcon size={16} />
-          Add item
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,text/csv"
+            className="sr-only"
+            onChange={(event) => void chooseImport(event)}
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importBusy}
+            className={secondaryButton}
+          >
+            {importBusy ? "Reading…" : "Import CSV"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void exportCsv()}
+            className={secondaryButton}
+          >
+            Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => setDrawerItem("new")}
+            disabled={!selectedId}
+            className={primaryButton}
+          >
+            <PlusIcon size={16} />
+            Add item
+          </button>
+        </div>
       </div>
+
+      {importPreview && (
+        <section className={`${cardClass} p-4`} aria-labelledby="import-preview-heading">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 id="import-preview-heading" className="text-[14px] font-semibold text-ink">
+                Import preview: {importName}
+              </h2>
+              <p className="mt-0.5 text-[12px] text-muted">
+                {importPreview.rows} row(s) read · {importPreview.errors.length} error(s) ·
+                nothing is saved yet.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setImportName(null);
+                  setImportText(null);
+                  setImportPreview(null);
+                }}
+                className={secondaryButton}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmImport()}
+                disabled={importBusy || importPreview.errors.length > 0}
+                className={primaryButton}
+              >
+                {importBusy ? "Importing…" : `Import ${importPreview.rows} row(s)`}
+              </button>
+            </div>
+          </div>
+          {importPreview.errors.length > 0 && (
+            <ul className="mt-3 max-h-40 space-y-1 overflow-y-auto text-[12px] text-danger">
+              {importPreview.errors.slice(0, 20).map((error, index) => (
+                <li key={`${error.row}-${error.field}-${index}`}>
+                  Row {error.row}, {error.field}: {error.issue}
+                </li>
+              ))}
+              {importPreview.errors.length > 20 && (
+                <li>…and {importPreview.errors.length - 20} more.</li>
+              )}
+            </ul>
+          )}
+        </section>
+      )}
 
       <div className="grid grid-cols-1 gap-4 min-[900px]:grid-cols-[300px_minmax(0,1fr)]">
         <section
@@ -530,10 +777,111 @@ export default function MenuBuilderPage() {
             </label>
           </div>
 
+          {selected.size > 0 && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-accent/25 bg-accent-soft px-3 py-2.5 text-[12px]">
+              <span className="font-semibold text-ink">{selected.size} selected</span>
+              <button
+                type="button"
+                onClick={() => batchAvailability(true)}
+                disabled={busy}
+                className="rounded-lg bg-surface px-2 py-1 font-medium text-ink2 ring-1 ring-line hover:text-ink"
+              >
+                Mark in stock
+              </button>
+              <button
+                type="button"
+                onClick={() => batchAvailability(false)}
+                disabled={busy}
+                className="rounded-lg bg-surface px-2 py-1 font-medium text-ink2 ring-1 ring-line hover:text-ink"
+              >
+                Mark out of stock
+              </button>
+              <span className="flex items-center gap-1">
+                <label className="sr-only" htmlFor="bulk-percent">
+                  Price change percent
+                </label>
+                <input
+                  id="bulk-percent"
+                  type="number"
+                  step="0.01"
+                  value={bulkPercent}
+                  onChange={(event) => setBulkPercent(event.target.value)}
+                  className="w-20 rounded-lg border border-line bg-surface px-2 py-1 tabular text-ink outline-none focus:border-line-strong"
+                />
+                <span className="text-muted">%</span>
+                <button
+                  type="button"
+                  onClick={batchPrice}
+                  disabled={busy}
+                  className="rounded-lg bg-surface px-2 py-1 font-medium text-ink2 ring-1 ring-line hover:text-ink"
+                >
+                  Change price
+                </button>
+              </span>
+              <span className="flex items-center gap-1">
+                <label className="sr-only" htmlFor="bulk-category">
+                  Move to category
+                </label>
+                <select
+                  id="bulk-category"
+                  value={bulkCategory}
+                  onChange={(event) => setBulkCategory(event.target.value)}
+                  className="rounded-lg border border-line bg-surface px-2 py-1 text-ink outline-none focus:border-line-strong"
+                >
+                  <option value="">Move to…</option>
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={batchMove}
+                  disabled={busy}
+                  className="rounded-lg bg-surface px-2 py-1 font-medium text-ink2 ring-1 ring-line hover:text-ink"
+                >
+                  Move
+                </button>
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setConfirm({
+                    kind: "bulk-items",
+                    id: "",
+                    label: `${selected.size} selected item(s)`,
+                    itemCount: selected.size,
+                  })
+                }
+                disabled={busy}
+                className="rounded-lg px-2 py-1 font-medium text-danger hover:bg-surface"
+              >
+                Delete
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelected(new Set())}
+                className="ms-auto rounded-lg px-2 py-1 text-muted hover:text-ink"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[640px] border-collapse text-[13px]">
+            <table className="w-full min-w-[680px] border-collapse text-[13px]">
               <thead>
                 <tr className="border-b border-line text-left">
+                  <th scope="col" className="pb-2 pr-3">
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={toggleSelectAll}
+                      aria-label="Select all items on this page"
+                      className="h-3.5 w-3.5 accent-[var(--accent)]"
+                    />
+                  </th>
                   <th scope="col" className="pb-2 pr-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">Photo</th>
                   <th scope="col" className="pb-2 pr-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">Item</th>
                   <th scope="col" className="pb-2 pr-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">Price</th>
@@ -545,14 +893,14 @@ export default function MenuBuilderPage() {
               <tbody>
                 {loadingItems && (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-muted" role="status">
+                    <td colSpan={7} className="py-10 text-center text-muted" role="status">
                       Loading items…
                     </td>
                   </tr>
                 )}
                 {!loadingItems && items?.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-muted">
+                    <td colSpan={7} className="py-10 text-center text-muted">
                       No items yet. Use “Add item” to create one.
                     </td>
                   </tr>
@@ -563,6 +911,15 @@ export default function MenuBuilderPage() {
                       key={item.id}
                       className="border-b border-line/70 align-top transition hover:bg-canvas/50"
                     >
+                      <td className="py-3 pr-3">
+                        <input
+                          type="checkbox"
+                          checked={selected.has(item.id)}
+                          onChange={() => toggleSelected(item.id)}
+                          aria-label={`Select ${item.name}`}
+                          className="h-3.5 w-3.5 accent-[var(--accent)]"
+                        />
+                      </td>
                       <td className="py-3 pr-3">
                         <DishImage
                           src={item.images[0]?.url}
@@ -680,23 +1037,31 @@ export default function MenuBuilderPage() {
       {confirm && (
         <ConfirmDialog
           title={
-            confirm.kind === "item"
-              ? "Delete item?"
-              : confirm.kind === "force-category"
-                ? "Delete category and all its items?"
-                : "Delete category?"
+            confirm.kind === "bulk-items"
+              ? "Delete selected items?"
+              : confirm.kind === "item"
+                ? "Delete item?"
+                : confirm.kind === "force-category"
+                  ? "Delete category and all its items?"
+                  : "Delete category?"
           }
           message={
-            confirm.kind === "force-category"
-              ? `“${confirm.label}” still contains ${confirm.itemCount ?? 0} item(s). Deleting it will permanently remove the category and every item inside it.`
-              : confirm.kind === "item"
-                ? `“${confirm.label}” will be removed from the menu.`
-                : confirm.itemCount && confirm.itemCount > 0
-                  ? `“${confirm.label}” contains ${confirm.itemCount} item(s). We will ask you to confirm a forced delete.`
-                  : `“${confirm.label}” will be removed.`
+            confirm.kind === "bulk-items"
+              ? `${confirm.itemCount ?? 0} selected item(s) will be removed from the menu.`
+              : confirm.kind === "force-category"
+                ? `“${confirm.label}” still contains ${confirm.itemCount ?? 0} item(s). Deleting it will permanently remove the category and every item inside it.`
+                : confirm.kind === "item"
+                  ? `“${confirm.label}” will be removed from the menu.`
+                  : confirm.itemCount && confirm.itemCount > 0
+                    ? `“${confirm.label}” contains ${confirm.itemCount} item(s). We will ask you to confirm a forced delete.`
+                    : `“${confirm.label}” will be removed.`
           }
           confirmLabel={
-            confirm.kind === "force-category" ? "Delete everything" : "Delete"
+            confirm.kind === "bulk-items"
+              ? "Delete selected"
+              : confirm.kind === "force-category"
+                ? "Delete everything"
+                : "Delete"
           }
           danger
           busy={busy}

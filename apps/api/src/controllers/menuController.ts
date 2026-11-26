@@ -1,5 +1,8 @@
 import type { Request, Response } from "express";
 import type {
+  BatchAvailabilityInput,
+  BatchMoveInput,
+  BatchPriceInput,
   CategoryCreateInput,
   CategoryUpdateInput,
   ItemCreateInput,
@@ -9,6 +12,7 @@ import type {
   VariantCreateInput,
   VariantUpdateInput,
 } from "@quickmenu/shared";
+import { ValidationError } from "../errors";
 import { asyncHandler } from "../lib/asyncHandler";
 import { getAuth } from "../middleware/auth";
 import * as menuService from "../services/menuService";
@@ -103,6 +107,67 @@ export const setAvailability = asyncHandler(async (req: Request, res: Response) 
     isAvailable
   );
   res.status(200).json({ data });
+});
+
+/* Batch operations (08A Part G) */
+
+export const batchAvailability = asyncHandler(async (req: Request, res: Response) => {
+  const auth = getAuth(req);
+  const { ids, isAvailable } = req.body as BatchAvailabilityInput;
+  res
+    .status(200)
+    .json({ data: await menuService.batchAvailability(auth.restaurantId, ids, isAvailable) });
+});
+
+export const batchPrice = asyncHandler(async (req: Request, res: Response) => {
+  const auth = getAuth(req);
+  const { ids, mode, value } = req.body as BatchPriceInput;
+  res
+    .status(200)
+    .json({ data: await menuService.batchPrice(auth.restaurantId, ids, mode, value) });
+});
+
+export const batchMove = asyncHandler(async (req: Request, res: Response) => {
+  const auth = getAuth(req);
+  const { ids, categoryId } = req.body as BatchMoveInput;
+  res
+    .status(200)
+    .json({ data: await menuService.batchMove(auth.restaurantId, ids, categoryId) });
+});
+
+export const batchDelete = asyncHandler(async (req: Request, res: Response) => {
+  const auth = getAuth(req);
+  const { ids } = req.body as { ids: string[] };
+  res.status(200).json({ data: await menuService.batchDelete(auth.restaurantId, ids) });
+});
+
+/* CSV export and import (08A Part G) */
+
+export const exportMenuCsv = asyncHandler(async (req: Request, res: Response) => {
+  const auth = getAuth(req);
+  const csv = await menuService.exportMenuCsv(auth.restaurantId);
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", 'attachment; filename="menu.csv"');
+  res.status(200).send(csv);
+});
+
+export const importMenuCsv = asyncHandler(async (req: Request, res: Response) => {
+  const auth = getAuth(req);
+  const dryRun = (req.query as { dryRun?: boolean }).dryRun === true;
+  const csv =
+    typeof req.body === "string"
+      ? req.body
+      : typeof (req.body as { csv?: unknown }).csv === "string"
+        ? (req.body as { csv: string }).csv
+        : null;
+  if (csv === null) {
+    throw new ValidationError("One or more fields are invalid.", [
+      { field: "body", issue: "Send the CSV as text/csv or as { csv }." },
+    ]);
+  }
+  res
+    .status(200)
+    .json({ data: await menuService.importMenuCsv(auth.restaurantId, csv, dryRun) });
 });
 
 /* Variants */

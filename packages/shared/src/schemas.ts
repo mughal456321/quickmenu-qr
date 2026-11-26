@@ -100,8 +100,15 @@ export const restaurantUpdateSchema = z
     name: z.string().trim().min(1, "Name is required.").max(120).optional(),
     defaultLanguage: languageSchema.optional(),
     currency: currencySchema.optional(),
+    address: z.string().trim().max(240).nullable().optional(),
+    latitude: z.number().min(-90).max(90).nullable().optional(),
+    longitude: z.number().min(-180).max(180).nullable().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) => (value.latitude === null) === (value.longitude === null),
+    { message: "Latitude and longitude must be set or cleared together." },
+  );
 
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
@@ -307,6 +314,61 @@ export const itemListQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
 
+/* ------------------------------------------------------------------ */
+/* Batch operations and CSV (08A Part G addendum)                     */
+/* ------------------------------------------------------------------ */
+
+const batchIdsField = z
+  .array(uuidSchema)
+  .min(1, "Provide at least one item id.")
+  .max(200, "A batch can contain at most 200 item ids.");
+
+const twoDecimals = (value: number): boolean =>
+  Math.abs(value * 100 - Math.round(value * 100)) < 1e-6;
+
+export const batchIdsSchema = z.object({ ids: batchIdsField }).strict();
+
+export const batchAvailabilitySchema = z
+  .object({ ids: batchIdsField, isAvailable: z.boolean() })
+  .strict();
+
+export const batchPriceSchema = z
+  .object({
+    ids: batchIdsField,
+    mode: z.enum(["percent", "fixed"]),
+    // Percent is a delta in percent (-100 lowers to zero); fixed is a delta in
+    // the restaurant currency. Both are validated again after rounding.
+    value: z.number().finite().min(-1_000_000).max(1_000_000),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (!twoDecimals(value.value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["value"],
+        message: "value must have at most 2 decimal places.",
+      });
+    }
+    if (value.mode === "percent" && value.value <= -100) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["value"],
+        message: "A percentage decrease cannot reach -100 or lower.",
+      });
+    }
+  });
+
+export const batchMoveSchema = z
+  .object({ ids: batchIdsField, categoryId: uuidSchema })
+  .strict();
+
+export const menuImportQuerySchema = z.object({
+  dryRun: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((value) => value === "true"),
+});
+
 export const categoryIdParamsSchema = z.object({ id: uuidSchema });
 export const itemIdParamsSchema = z.object({ id: uuidSchema });
 export const variantIdParamsSchema = z.object({ id: uuidSchema });
@@ -382,3 +444,7 @@ export type ItemListQuery = z.infer<typeof itemListQuerySchema>;
 export type TableCreateInput = z.infer<typeof tableCreateSchema>;
 export type TableUpdateInput = z.infer<typeof tableUpdateSchema>;
 export type PublicMenuQuery = z.infer<typeof publicMenuQuerySchema>;
+export type BatchIdsInput = z.infer<typeof batchIdsSchema>;
+export type BatchAvailabilityInput = z.infer<typeof batchAvailabilitySchema>;
+export type BatchPriceInput = z.infer<typeof batchPriceSchema>;
+export type BatchMoveInput = z.infer<typeof batchMoveSchema>;

@@ -23,6 +23,9 @@ export default function SettingsPage() {
     name: "",
     defaultLanguage: "en",
     currency: "PKR",
+    address: "",
+    latitude: "",
+    longitude: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -47,6 +50,9 @@ export default function SettingsPage() {
         name: data.name,
         defaultLanguage: data.defaultLanguage,
         currency: data.currency,
+        address: data.address ?? "",
+        latitude: data.latitude === null ? "" : String(data.latitude),
+        longitude: data.longitude === null ? "" : String(data.longitude),
       });
     } catch (error) {
       if (await handleAuthError(error)) return;
@@ -64,7 +70,24 @@ export default function SettingsPage() {
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrors({});
-    const parsed = restaurantUpdateSchema.safeParse(form);
+
+    if ((form.latitude.trim() === "") !== (form.longitude.trim() === "")) {
+      setErrors({
+        latitude: "Enter both coordinates, or leave both empty.",
+        longitude: "Enter both coordinates, or leave both empty.",
+      });
+      return;
+    }
+
+    const payload = {
+      name: form.name,
+      defaultLanguage: form.defaultLanguage,
+      currency: form.currency,
+      address: form.address.trim() === "" ? null : form.address.trim(),
+      latitude: form.latitude.trim() === "" ? null : Number(form.latitude),
+      longitude: form.longitude.trim() === "" ? null : Number(form.longitude),
+    };
+    const parsed = restaurantUpdateSchema.safeParse(payload);
     if (!parsed.success) {
       const nextErrors: Record<string, string> = {};
       for (const issue of parsed.error.issues) {
@@ -146,6 +169,56 @@ export default function SettingsPage() {
             />
             {errors.currency && (
               <span className="text-xs text-danger">{errors.currency}</span>
+            )}
+          </label>
+        </div>
+
+        <div className="space-y-1 border-t border-line pt-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
+            Directions (optional)
+          </p>
+          <p className="text-[12px] text-muted">
+            Shown as a Directions button on the customer menu. In Google Maps,
+            right-click your restaurant and click the coordinates to copy them.
+          </p>
+        </div>
+
+        <label className={labelClass}>
+          Address
+          <input
+            value={form.address}
+            onChange={(event) => setForm({ ...form, address: event.target.value })}
+            placeholder="12 Mall Road, Lahore"
+            className={inputClass}
+          />
+          {errors.address && <span className="text-xs text-danger">{errors.address}</span>}
+        </label>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className={labelClass}>
+            Latitude
+            <input
+              value={form.latitude}
+              inputMode="decimal"
+              onChange={(event) => setForm({ ...form, latitude: event.target.value })}
+              placeholder="31.5204"
+              className={inputClass}
+            />
+            {errors.latitude && (
+              <span className="text-xs text-danger">{errors.latitude}</span>
+            )}
+          </label>
+          <label className={labelClass}>
+            Longitude
+            <input
+              value={form.longitude}
+              inputMode="decimal"
+              onChange={(event) => setForm({ ...form, longitude: event.target.value })}
+              placeholder="74.3587"
+              className={inputClass}
+            />
+            {errors.longitude && (
+              <span className="text-xs text-danger">{errors.longitude}</span>
             )}
           </label>
         </div>

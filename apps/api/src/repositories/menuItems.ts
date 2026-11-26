@@ -360,6 +360,106 @@ export async function setAvailability(
   return rows[0] ? mapMenuItem(rows[0]) : null;
 }
 
+/* ------------------------------------------------------------------ */
+/* Batch operations (08A Part G)                                      */
+/* ------------------------------------------------------------------ */
+
+export async function setAvailabilityMany(
+  restaurantId: string,
+  ids: string[],
+  isAvailable: boolean,
+  client?: Queryable
+): Promise<number> {
+  const { rowCount } = await db(client).query(
+    `UPDATE menu_items
+        SET is_available = $3, updated_at = now()
+      WHERE restaurant_id = $1 AND id = ANY($2::uuid[])`,
+    [restaurantId, ids, isAvailable]
+  );
+  return rowCount ?? 0;
+}
+
+/** Prices arrive as 2-decimal strings so no float touches the database. */
+export async function updatePrices(
+  restaurantId: string,
+  updates: Array<{ id: string; basePrice: string }>,
+  client?: Queryable
+): Promise<number> {
+  if (updates.length === 0) return 0;
+  const { rowCount } = await db(client).query(
+    `UPDATE menu_items i
+        SET base_price = v.base_price, updated_at = now()
+       FROM unnest($2::uuid[], $3::numeric[]) AS v(id, base_price)
+      WHERE i.restaurant_id = $1 AND i.id = v.id`,
+    [restaurantId, updates.map((update) => update.id), updates.map((update) => update.basePrice)]
+  );
+  return rowCount ?? 0;
+}
+
+export async function moveMany(
+  restaurantId: string,
+  ids: string[],
+  categoryId: string,
+  client?: Queryable
+): Promise<number> {
+  const { rowCount } = await db(client).query(
+    `UPDATE menu_items
+        SET category_id = $3, updated_at = now()
+      WHERE restaurant_id = $1 AND id = ANY($2::uuid[])`,
+    [restaurantId, ids, categoryId]
+  );
+  return rowCount ?? 0;
+}
+
+export async function deleteMany(
+  restaurantId: string,
+  ids: string[],
+  client?: Queryable
+): Promise<number> {
+  const { rowCount } = await db(client).query(
+    "DELETE FROM menu_items WHERE restaurant_id = $1 AND id = ANY($2::uuid[])",
+    [restaurantId, ids]
+  );
+  return rowCount ?? 0;
+}
+
+/** Whole menu, including inactive categories and unavailable items, for CSV. */
+export async function getFullMenu(
+  restaurantId: string,
+  client?: Queryable
+): Promise<MenuCategory[]> {
+  const categoriesResult = await db(client).query<CategoryRow>(
+    `SELECT id, name, display_order
+       FROM categories
+      WHERE restaurant_id = $1
+      ORDER BY display_order, created_at`,
+    [restaurantId]
+  );
+
+  const itemsResult = await db(client).query<MenuItemRow>(
+    `SELECT ${ITEM_COLUMNS}
+       FROM menu_items
+      WHERE restaurant_id = $1
+      ORDER BY display_order, created_at`,
+    [restaurantId]
+  );
+
+  const items = await attachDetails(itemsResult.rows.map(mapMenuItem), client);
+  const byCategory = new Map<string, MenuItemWithDetails[]>();
+  for (const item of items) {
+    const list = byCategory.get(item.categoryId) ?? [];
+    list.push(item);
+    byCategory.set(item.categoryId, list);
+  }
+
+  return categoriesResult.rows.map((category) => ({
+    id: category.id,
+    name: category.name,
+    displayOrder: category.display_order,
+    items: byCategory.get(category.id) ?? [],
+  }));
+}
+
 export async function deleteItem(
   restaurantId: string,
   id: string,
@@ -642,6 +742,14 @@ export async function deleteVariantById(
     [restaurantId, variantId]
   );
   return (rowCount ?? 0) > 0;
+}
+
+/** Total image rows across every tenant; used by the log-only media cleanup. */
+export async function countAllImages(client?: Queryable): Promise<number> {
+  const { rows } = await db(client).query<{ total: string }>(
+    "SELECT count(*)::text AS total FROM item_images"
+  );
+  return Number(rows[0]?.total ?? 0);
 }
 
 export async function countImages(

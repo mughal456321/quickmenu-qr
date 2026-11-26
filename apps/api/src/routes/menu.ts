@@ -1,5 +1,9 @@
 import { Router } from "express";
 import {
+  batchAvailabilitySchema,
+  batchIdsSchema,
+  batchMoveSchema,
+  batchPriceSchema,
   categoryCreateSchema,
   categoryIdParamsSchema,
   categoryReorderSchema,
@@ -12,6 +16,7 @@ import {
   itemImageSchema,
   itemListQuerySchema,
   itemUpdateSchema,
+  menuImportQuerySchema,
   variantCreateSchema,
   variantIdParamsSchema,
   variantUpdateSchema,
@@ -28,6 +33,38 @@ menuRouter.use("/items", authenticate, requireRole("owner"));
 menuRouter.use("/variants", authenticate, requireRole("owner"));
 menuRouter.use("/images", authenticate, requireRole("owner"));
 menuRouter.use("/media", authenticate, requireRole("owner"));
+menuRouter.use("/menu", authenticate, requireRole("owner"));
+
+/* Batch operations (08A Part G). Declared before /items/:id so "batch" is not
+   treated as an item id. */
+menuRouter.patch(
+  "/items/batch/availability",
+  validate({ body: batchAvailabilitySchema }),
+  menuController.batchAvailability
+);
+menuRouter.patch(
+  "/items/batch/price",
+  validate({ body: batchPriceSchema }),
+  menuController.batchPrice
+);
+menuRouter.post(
+  "/items/batch/move",
+  validate({ body: batchMoveSchema }),
+  menuController.batchMove
+);
+menuRouter.delete(
+  "/items/batch",
+  validate({ body: batchIdsSchema }),
+  menuController.batchDelete
+);
+
+/* CSV (08A Part G). */
+menuRouter.get("/menu/export.csv", menuController.exportMenuCsv);
+menuRouter.post(
+  "/menu/import",
+  validate({ query: menuImportQuerySchema }),
+  menuController.importMenuCsv
+);
 
 menuRouter.get("/categories", menuController.listCategories);
 menuRouter.post(

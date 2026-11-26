@@ -8,7 +8,7 @@ import type {
 import { env } from "../config";
 import { withTransaction } from "../db";
 import { ApiError } from "../errors";
-import { getMailer } from "../mail/mailer";
+import { queueEmail } from "../jobs";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { slugify } from "../lib/slug";
 import {
@@ -51,6 +51,12 @@ function sessionFor(user: User): AuthSessionWithRefresh {
   };
 }
 
+/** First configured origin without a trailing slash; links in emails use it. */
+function frontendBase(): string {
+  const [primaryOrigin] = env.FRONTEND_ORIGIN.split(",").map((origin) => origin.trim());
+  return primaryOrigin.replace(/\/+$/, "");
+}
+
 function invalidCredentials(): ApiError {
   // Generic message: never reveal whether the email exists (no enumeration).
   return new ApiError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
@@ -80,7 +86,7 @@ export async function register(input: RegisterInput): Promise<AuthSessionWithRef
   }
 
   const passwordHash = await hashPassword(input.password);
-  const { user } = await withTransaction(async (client) => {
+  const { restaurant, user } = await withTransaction(async (client) => {
     const slug = await uniqueSlug(input.restaurantName, client);
     const restaurant = await restaurants.create(
       {
@@ -97,6 +103,14 @@ export async function register(input: RegisterInput): Promise<AuthSessionWithRef
       client
     );
     return { restaurant, user: owner };
+  });
+
+  // Queued after the transaction: a mail problem never blocks registration.
+  await queueEmail({
+    kind: "welcome",
+    to: user.email,
+    restaurantName: restaurant.name,
+    loginUrl: `${frontendBase()}/login`,
   });
 
   return sessionFor(user);
@@ -166,7 +180,8 @@ export async function forgotPassword(email: string): Promise<void> {
 
   const [primaryOrigin] = env.FRONTEND_ORIGIN.split(",").map((origin) => origin.trim());
   const base = primaryOrigin.replace(/\/+$/, "");
-  await getMailer().sendPasswordReset({
+  await queueEmail({
+    kind: "password-reset",
     to: user.email,
     resetUrl: `${base}/reset-password?token=${encodeURIComponent(token)}`,
     expiresInMinutes: RESET_TOKEN_TTL_MINUTES,
