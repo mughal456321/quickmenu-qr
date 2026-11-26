@@ -625,6 +625,48 @@ Auth column: **P** = public, **A** = any logged-in user, **O** = owner, **K** = 
 | POST | `/items/{id}/images` | O | Save an uploaded image reference (max 3) | 201 | FR-09 |
 | DELETE | `/images/{id}` | O | Delete an image (also from Cloudinary) | 204 | FR-09 |
 
+##### 3.4.2a Addendum (Week 8, 08A Part G): batch operations and CSV
+
+These are **new additions** to the original 43-endpoint catalogue. They are
+owner-only, tenant-scoped, and limited to 200 ids per call. A batch runs in one
+transaction; any id that does not belong to the caller's restaurant returns
+`404` and nothing is written.
+
+| Method | Path | Auth | Purpose | Success | Req. |
+|---|---|---|---|---|---|
+| PATCH | `/items/batch/availability` | O | `{ ids, isAvailable }` mark many items in or out of stock | 200 | FR-11 |
+| PATCH | `/items/batch/price` | O | `{ ids, mode: "percent" \| "fixed", value }` raise or lower prices | 200 | FR-08 |
+| POST | `/items/batch/move` | O | `{ ids, categoryId }` move items to another category | 200 | FR-07 |
+| DELETE | `/items/batch` | O | `{ ids }` delete several items | 200 | FR-07 |
+| GET | `/menu/export.csv` | O | Export the whole menu as UTF-8 CSV | 200 (file) | FR-07 |
+| POST | `/menu/import?dryRun=true` | O | Validate a CSV and return per-row errors; without `dryRun` it saves | 200 | FR-07 |
+
+Rules:
+
+- `mode: "percent"` is a **delta** in percent (`12.5` raises by 12.5 %, `-10`
+  lowers by 10 %); `mode: "fixed"` is a **delta** in the restaurant currency
+  (`-50` lowers every selected price by 50). Results are rounded to 2 decimals;
+  a result below 0 rejects the whole batch with `400 VALIDATION_ERROR`.
+- Every successful batch invalidates the menu cache and emits `menu.changed`
+  once per changed item.
+- CSV header (fixed, case-sensitive):
+  `category,name,description,base_price,is_available,dietary_tags,allergens,variants,display_order`.
+  Tags are `;`-separated; `variants` is a JSON array of `{ name, price }`.
+  Categories are matched by name (create them first). At most 1,000 data rows.
+  A real import is all-or-nothing. Cells beginning with `=`, `+`, `-` or `@` are
+  prefixed with `'` on export (and unescaped on import) to prevent CSV formula
+  injection.
+
+##### 3.4.2b Addendum (Week 8, 08A Part D): restaurant location
+
+- Migration `002_restaurant_location.sql` adds nullable `address` (text),
+  `latitude` and `longitude` (`numeric(9,6)`) to `restaurants`, with range checks
+  (`latitude` −90..90, `longitude` −180..180; both set or both empty).
+- `PATCH /restaurant` accepts `address`, `latitude`, `longitude`.
+- `GET /public/menu/{qrToken}` adds
+  `restaurant.location: { address, latitude, longitude, directionsUrl } | null`.
+
+
 #### 3.4.3 Tables and QR codes (Process 3.0)
 
 | Method | Path | Auth | Purpose | Success | Req. |

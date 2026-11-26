@@ -26,9 +26,13 @@ QuickMenuQR/
 │   │   ├── src/services/          # business rules and transactions
 │   │   ├── src/repositories/      # all SQL, one module per table
 │   │   ├── src/domain/            # pricing, status machine, tracking tokens
+│   │   ├── src/integrations/      # outbound HTTP: timeout, retry, breaker
+│   │   ├── src/jobs/              # pg-boss queues and workers
+│   │   ├── src/mail/              # Mailer interface (SMTP + console)
 │   │   ├── src/realtime/          # Socket.IO auth, rooms, kot:sync
 │   │   ├── src/lib/               # tokens, media, translation, cache
-│   │   └── src/middleware/        # auth, CORS, rate limits, error handler
+│   │   ├── src/middleware/        # auth, CORS, rate limits, error handler
+│   │   └── src/worker.ts          # standalone background worker
 │   └── web/                       # Next.js App Router + Tailwind + PWA
 │       ├── src/app/               # login, register, dashboard, kitchen,
 │       │                          # customer menu (/m/[qrToken]), order status
@@ -37,6 +41,7 @@ QuickMenuQR/
 │       └── public/                # manifest, service worker, icons
 ├── packages/shared/               # zod schemas + TS types shared by web & api
 ├── db/migrations/001_init.sql     # approved schema (12 tables + trigger)
+├── db/migrations/002_restaurant_location.sql  # address, latitude, longitude
 ├── docs/                          # SRS, architecture, API contract, runbook
 ├── e2e/                           # Playwright flows
 ├── loadtest/                      # local and k6 load probes
@@ -88,6 +93,7 @@ remains the default path and CI still uses it.
 | `npm run dev` | Start API (`:4000`) and web (`:3000`) |
 | `npm run build` | Build shared, API, and web |
 | `npm run start:api` | Run the built API (`node apps/api/dist/server.js`) |
+| `npm run start:worker` | Run only the background worker (`node apps/api/dist/worker.js`) |
 | `npm run start:web` | Run the built Next.js app |
 | `npm run db:migrate` | Apply all migrations in order (idempotent) |
 | `npm run db:reset` | Drop all public tables and re-apply migrations |
@@ -155,7 +161,7 @@ errors are `{ "error": { "code", "message", "requestId", "details"? } }`.
 | Auth | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/forgot-password`, `/auth/reset-password`, `GET /me` |
 | Staff | `GET/POST /staff`, `PATCH/DELETE /staff/{id}` |
 | Restaurant | `GET/PATCH /restaurant` |
-| Menu | `GET/POST /categories`, `PATCH/DELETE /categories/{id}`, `PUT /categories/order`, `GET/POST /items`, `GET/PATCH/DELETE /items/{id}`, `PATCH /items/{id}/availability`, `POST /items/{id}/variants`, `PATCH/DELETE /variants/{id}`, `POST /media/upload-signature`, `POST /items/{id}/images`, `DELETE /images/{id}` |
+| Menu | `GET/POST /categories`, `PATCH/DELETE /categories/{id}`, `PUT /categories/order`, `GET/POST /items`, `GET/PATCH/DELETE /items/{id}`, `PATCH /items/{id}/availability`, `POST /items/{id}/variants`, `PATCH/DELETE /variants/{id}`, `POST /media/upload-signature`, `POST /items/{id}/images`, `DELETE /images/{id}`, `PATCH /items/batch/availability`, `PATCH /items/batch/price`, `POST /items/batch/move`, `DELETE /items/batch`, `GET /menu/export.csv`, `POST /menu/import` |
 | Tables | `GET/POST /tables`, `PATCH/DELETE /tables/{id}`, `GET /tables/{id}/qr?format=png\|pdf` |
 | Public | `GET /public/menu/{qrToken}`, `GET /public/languages`, `POST /public/orders`, `GET /public/orders/{id}` |
 | Orders | `GET /orders`, `GET /orders/{id}`, `PATCH /orders/{id}/status` |
@@ -176,6 +182,23 @@ Socket.IO is served at `/ws` with rooms `restaurant:{id}`, `order:{id}` and
 Events: `order:new`, `order:status`, `order:update_status` (ack), `kot:sync`,
 `menu:updated`.
 
+## Integrations and background jobs
+
+All keys are server-side environment variables; see `docs/INTEGRATIONS.md` for
+the full table. Defaults keep a fresh clone working offline:
+
+| Integration | Default | To enable |
+|---|---|---|
+| Translation | `TRANSLATION_PROVIDER=fake` (adds a language suffix) | `TRANSLATION_PROVIDER=gemini` + `GEMINI_API_KEY`; optional `GEMINI_MODEL`, `GEMINI_DAILY_CALL_LIMIT` |
+| Email | `MAIL_TRANSPORT=console` (prints to the API log) | `MAIL_TRANSPORT=smtp` + `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` (or `SMTP_PASSWORD`), `MAIL_FROM` |
+| Maps | Directions hidden until a location is set | Add address and/or coordinates in **Dashboard → Settings** |
+| Cloudinary | `FakeMediaStorage` in tests and without keys | Set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` |
+
+Background jobs run inside the API process in development (`startJobs()` in
+`server.ts`). For a dedicated worker run `npm run start:worker` after
+`npm run build:api`; both can run at once because pg-boss leases each job to one
+worker. `GET /health` reports `jobs: { queued, failed }`.
+
 ## Documentation
 
 | Document | Purpose |
@@ -187,6 +210,7 @@ Events: `order:new`, `order:status`, `order:update_status` (ack), `kot:sync`,
 | `docs/ARCHITECTURE_AS_BUILT.md` | What was built and deviations (with decision ids) |
 | `docs/NFR_RESULTS.md` | Every NFR with measured result, evidence, or plan |
 | `docs/RUNBOOK.md` | Deploy, rollback, restore, rotate secrets, kitchen offline |
+| `docs/INTEGRATIONS.md` | External services: purpose, auth, limits, fallback, cost, secret location |
 | `docs/PILOT_KIT.md` | Onboarding script, owner/kitchen guides, QR stand, SUS survey |
 | `DECISIONS.md` | Every ambiguity and the choice made |
 
@@ -264,11 +288,11 @@ Next fallback to `:3001` still logs in; production keeps the strict
 
 ## Verification
 
-- `GET /api/v1/health` returns `{ "data": { "status": "ok", "db": "up" } }`.
+- `GET /api/v1/health` returns `{ "data": { "status": "ok", "db": "up", "jobs": { "queued": 0, "failed": 0 } } }`.
 - Migrations create all 12 tables, indexes, and the `trg_limit_item_images`
   trigger; `npm run db:reset && npm run db:seed` is repeatable.
-- API: 213 tests (188 API, 4 shared, 21 web) covering FR-01..FR-35, NFR-S2..S8,
-  NFR-R4/R5, with coverage above 95% statements (services above 94%).
+- API: 287 tests (262 API, 4 shared, 21 web) covering FR-01..FR-35, NFR-S2..S8,
+  NFR-R4/R5, with coverage above 96% statements (86% branches).
 - Web: 21 unit tests for the cart, filters, kitchen board and image delivery.
 - Playwright: customer order flow, owner menu/table/QR flow, kitchen real-time
   and offline recovery.
