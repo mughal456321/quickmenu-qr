@@ -73,4 +73,39 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: End-to-end test
-        run: npm run test:e2e
+        run: |
+          set -o pipefail
+          npm run test:e2e 2>&1 | tee e2e-output.log
+
+      - name: Summarise Playwright failures
+        if: failure()
+        run: |
+          {
+            echo "## Playwright output (tail)"
+            if [ -f e2e-output.log ]; then
+              tail -n 200 e2e-output.log
+            else
+              echo "e2e-output.log not found"
+            fi
+            echo ""
+            echo "## Playwright error contexts"
+            if [ -d test-results ]; then
+              find test-results -name 'error-context.md' -print -exec sed -n '1,120p' {} \;
+            fi
+            echo ""
+            echo "## test-results tree"
+            ls -la test-results 2>/dev/null || true
+            cat test-results/.last-run.json 2>/dev/null || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Playwright results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: |
+            e2e-output.log
+            test-results
+            playwright-report
+          retention-days: 7
+          if-no-files-found: ignore
