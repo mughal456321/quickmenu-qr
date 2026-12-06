@@ -5,7 +5,7 @@
 **Faculty Advisor:** Dr. Zaigham Mushtaq
 **Milestone:** Week 8 of 12 – Secondary Modules & Third-Party APIs
 **Repository:** https://github.com/mughal456321/quickmenu-qr
-**Live prototype:** Runs locally (API on `:4000`, web on `:3000`); configured for the lab Wi-Fi at `http://10.10.102.80:3000/m/<qrToken>`.
+**Live prototype:** Runs locally (API on `:4000`, web on `:3000`); the env files are configured for the lab Wi-Fi address `http://10.10.102.80:3000/m/<qrToken>` (update both env files if the laptop's IP changes).
 
 ### 1. Work Completed
 
@@ -79,7 +79,7 @@ Every external service sits behind a small interface in the code, so a provider 
   - mail and jobs: `apps/api/src/mail/mailer.test.ts`, `apps/api/src/jobs/*.test.ts`
   - location/Directions: `apps/api/src/routes/restaurant.test.ts`
   - batch/CSV: `apps/api/src/routes/menuBatch.test.ts`
-- CI pipeline: passing — [[CI_RUN_URL]]
+- CI pipeline: passing — lint, typecheck, migrations, unit/integration tests, coverage, API and web builds, and all 5 Playwright end-to-end flows ([GitHub Actions run 47643760373](https://github.com/mughal456321/quickmenu-qr/actions/runs/47643760373))
 
 **Documents and links (viewable online)**
 
