@@ -44,7 +44,7 @@ test("owner builds a menu and downloads a table QR code (FR-06..FR-16, UC-02..UC
   await drawer.getByRole("button", { name: "Save item" }).click();
 
   await expect(page.getByText("Item created.")).toBeVisible();
-  await expect(page.getByRole("cell", { name: /Garlic Bread/ })).toBeVisible();
+  await expect(page.getByRole("cell", { name: /^Garlic Bread/ })).toBeVisible();
   await expect(page.getByRole("row", { name: /Garlic Bread/ })).toContainText(
     "Large"
   );
