@@ -59,7 +59,8 @@ QuickMenuQR/
 1. `docker compose up -d` — starts PostgreSQL on `localhost:5432`.
 2. `npm install`
 3. `cp .env.example apps/api/.env` and `cp .env.example apps/web/.env.local`
-   (keep only `NEXT_PUBLIC_API_URL` in the web file if you prefer).
+   (remove `NEXT_PUBLIC_API_URL` from the web file for local development; the
+   app then calls port 4000 on whichever host served the page).
 4. `npm run db:migrate` — applies `db/migrations/001_init.sql`.
 5. `npm run db:seed` — populates the Cafe Aroma demo restaurant.
 6. `npm run dev` — API on `:4000`, web on `:3000`.
@@ -235,22 +236,30 @@ Cloudinary; the seed only needs URLs that work offline.
 
 ## Scanning a table QR from a phone
 
-The QR code encodes `PUBLIC_MENU_BASE_URL`, and the browser bundle calls
-`NEXT_PUBLIC_API_URL`, so both must use an address the phone can reach. A phone
-cannot resolve `localhost`: that is the phone itself.
+The QR code encodes `PUBLIC_MENU_BASE_URL`, which must be an address the phone
+can reach. The browser bundle uses `NEXT_PUBLIC_API_URL` when it is set;
+without it (the local default) it calls port 4000 on the same host that served
+the page, so desktop and phone both work without a second setting.
 
 1. Find the PC's LAN IPv4 address (`ipconfig`, usually `192.168.x.x`).
 2. In `apps/api/.env` set
-   `PUBLIC_MENU_BASE_URL=http://<lan-ip>:3000/m` and add the same host to the
-   allow-list: `FRONTEND_ORIGIN=http://localhost:3000,http://<lan-ip>:3000`.
-   `FRONTEND_ORIGIN` accepts a comma-separated list, so desktop and phone
-   browsing work at the same time.
-3. In `apps/web/.env.local` set `NEXT_PUBLIC_API_URL=http://<lan-ip>:4000/api/v1`.
-4. Restart both dev servers, allow inbound TCP 3000 and 4000 through the Windows
+   `PUBLIC_MENU_BASE_URL=http://<lan-ip>:3000/m`. `FRONTEND_ORIGIN` accepts a
+   comma-separated list; in development any private-network origin is also
+   accepted, so adding the LAN host there is optional.
+3. Restart both dev servers, allow inbound TCP 3000 and 4000 through the Windows
    firewall, then download the QR again from **Dashboard -> Tables & QR codes**;
    previously downloaded images still contain the old address.
-5. Keep the phone on the same network and open `http://<lan-ip>:3000/m/<token>`
+4. Keep the phone on the same network and open `http://<lan-ip>:3000/m/<token>`
    to test without scanning.
+
+## "We could not reach the server" on login
+
+The web page is up but the API (or its database) is not. Check
+`http://localhost:4000/api/v1/health`; it should return `"db":"up"`. If it does
+not, start the database (`npm run db:local` or `docker compose up -d`) and run
+`npm run dev`. When the page was opened from a phone at
+`http://<lan-ip>:3000`, also allow inbound TCP 4000 through the Windows
+firewall: the browser calls the API on the same host at port 4000.
 
 ## When a dev port is already in use
 
@@ -266,8 +275,9 @@ Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 ```
 
-In development the API also accepts any `http://localhost:<port>` origin, so a
-Next fallback to `:3001` still logs in; production keeps the strict
+In development the API also accepts any `http://localhost:<port>` or
+private-network origin (`10.x`, `192.168.x`, `172.16-31.x`), so a Next fallback
+to `:3001` and a phone on the Wi-Fi still log in; production keeps the strict
 `FRONTEND_ORIGIN` allow-list. Run only one `npm run dev` and one
 `npm run db:local` at a time.
 

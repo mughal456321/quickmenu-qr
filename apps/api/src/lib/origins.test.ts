@@ -14,6 +14,12 @@ describe("origin allow-list (NFR-S1)", () => {
     expect(isAllowedOrigin("http://127.0.0.1:3002")).toBe(true);
   });
 
+  it("accepts a private LAN address in development for phone testing", () => {
+    expect(isAllowedOrigin("http://192.168.0.109:3000")).toBe(true);
+    expect(isAllowedOrigin("http://10.10.102.80:3000")).toBe(true);
+    expect(isAllowedOrigin("http://172.20.0.5:3000")).toBe(true);
+  });
+
   it("rejects a public origin that is not configured", () => {
     expect(isAllowedOrigin("https://evil.example.com")).toBe(false);
     expect(isAllowedOrigin("http://localhost.evil.example.com")).toBe(false);

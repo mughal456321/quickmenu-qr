@@ -1,5 +1,24 @@
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1";
+/**
+ * Resolve the API origin.
+ *
+ * `NEXT_PUBLIC_API_URL` wins, so staging and production keep their explicit
+ * API host. In development without it, the browser talks to port 4000 on the
+ * same host that served the page. Opening the app from a phone on the LAN then
+ * reaches the laptop's API instead of the phone's own `localhost`, which was
+ * the cause of the "We could not reach the server" login error after the
+ * laptop's Wi-Fi address changed.
+ */
+function resolveApiBaseUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_API_URL;
+  if (configured) return configured;
+  if (typeof window !== "undefined") {
+    const { protocol, hostname } = window.location;
+    return `${protocol}//${hostname}:4000/api/v1`;
+  }
+  return "http://localhost:4000/api/v1";
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 /** Socket.IO lives at the API origin, not under `/api/v1` (docs/03 section 3.7). */
 export const WS_BASE_URL = API_BASE_URL.replace(/\/api\/v1\/?$/, "");
