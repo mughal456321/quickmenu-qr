@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useToast } from "../../../components/Toast";
 import {
   ALLOWED_ALLERGENS,
   ALLOWED_DIETARY_TAGS,
@@ -71,6 +72,7 @@ export function CustomerMenu({
   initialMenu,
   initialWarnings,
 }: CustomerMenuProps) {
+  const toast = useToast();
   const router = useRouter();
 
   const [menu, setMenu] = useState<PublicMenu | null>(initialMenu);
@@ -253,6 +255,7 @@ export function CustomerMenu({
     clearAttempt();
     setCart((current) => addCartLine(current, item, variant));
     setVariantItem(null);
+    toast.push(variant ? `\ (\) added to cart` : `\ added to cart`, "success");
   };
 
   const itemCount = cartItemCount(cart);

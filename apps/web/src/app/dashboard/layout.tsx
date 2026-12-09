@@ -19,6 +19,7 @@ const NAV_ITEMS = [
   { href: "/dashboard/menu", label: "Menu Builder", hint: "Categories and items", icon: UtensilsIcon },
   { href: "/dashboard/tables", label: "Tables & QR", hint: "Print table codes", icon: QrIcon },
   { href: "/dashboard/orders", label: "Orders", hint: "Staff order board", icon: ReceiptIcon },
+  { href: "/dashboard/analytics", label: "Analytics", hint: "Telemetry & governance", icon: ReceiptIcon },
   { href: "/dashboard/staff", label: "Staff", hint: "Kitchen accounts", icon: UsersIcon },
   { href: "/dashboard/settings", label: "Settings", hint: "Restaurant profile", icon: SettingsIcon },
 ] as const;

@@ -136,3 +136,41 @@ describe("restaurant location and Directions (08A-D, FR-01)", () => {
     expect(buildDirectionsUrl({ address: null, latitude: null, longitude: null })).toBeNull();
   });
 });
+
+describe("GET /api/v1/restaurant/analytics (RBAC & telemetry)", () => {
+  it("rejects unauthenticated requests with 401", async () => {
+    const response = await request(app).get(`${API}/restaurant/analytics`);
+    expect(response.status).toBe(401);
+  });
+
+  it("rejects kitchen staff with 403 Forbidden", async () => {
+    const kitchenToken = signAccessToken({
+      id: "00000000-0000-4000-8000-000000000099",
+      restaurantId: "00000000-0000-4000-8000-000000000001",
+      role: "kitchen",
+    });
+    const response = await request(app)
+      .get(`${API}/restaurant/analytics`)
+      .set(bearer(kitchenToken));
+    expect(response.status).toBe(403);
+  });
+
+  it("returns 7-day telemetry and governance summary for owner", async () => {
+    const response = await request(app)
+      .get(`${API}/restaurant/analytics`)
+      .set(bearer(ownerToken));
+    expect(response.status).toBe(200);
+    expect(response.body.data.dailyOrders).toHaveLength(7);
+    expect(Array.isArray(response.body.data.statusBreakdown)).toBe(true);
+    expect(Array.isArray(response.body.data.topItems)).toBe(true);
+    expect(response.body.data.governance).toMatchObject({
+      staffTotal: expect.any(Number),
+      staffActive: expect.any(Number),
+      tablesActive: expect.any(Number),
+      menuItemsTotal: expect.any(Number),
+      menuItemsInStock: expect.any(Number),
+      translationsCached: expect.any(Number),
+      jobs: { queued: expect.any(Number), failed: expect.any(Number) },
+    });
+  });
+});

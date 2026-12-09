@@ -11,3 +11,10 @@ restaurantRouter.patch(
   requireRole("owner"),
   restaurantController.update
 );
+
+restaurantRouter.get(
+  "/restaurant/analytics",
+  authenticate,
+  requireRole("owner"),
+  restaurantController.analytics
+);
