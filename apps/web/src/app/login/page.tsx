@@ -177,9 +177,15 @@ function LoginForm() {
             <p className="font-semibold uppercase tracking-[0.12em] text-ink2">
               Demo accounts
             </p>
-            <p className="mt-1">Owner: owner@cafearoma.pk</p>
-            <p>Kitchen: kitchen@cafearoma.pk</p>
-            <p className="mt-1">Passwords are in the Week 6 demo notes.</p>
+            <p className="mt-1">
+              Owner: owner@cafearoma.pk
+              <span className="mt-0.5 block font-mono text-ink2">CafeAroma2026!</span>
+            </p>
+            <p>
+              Kitchen: kitchen@cafearoma.pk
+              <span className="mt-0.5 block font-mono text-ink2">KitchenCafe2026!</span>
+            </p>
+            <p className="mt-1">Seeded demo data only; never reuse these outside the demo.</p>
           </div>
 
           <p className="mt-4 text-center text-[12.5px] text-muted">

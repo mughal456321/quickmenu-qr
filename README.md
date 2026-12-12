@@ -261,6 +261,18 @@ not, start the database (`npm run db:local` or `docker compose up -d`) and run
 `http://<lan-ip>:3000`, also allow inbound TCP 4000 through the Windows
 firewall: the browser calls the API on the same host at port 4000.
 
+## A photo shows a letter instead of the image
+
+Each `DishImage` falls back to a warm card with the dish's first letter when the
+stored URL cannot load. With `CLOUDINARY_*` empty the API has no Cloudinary
+account to sign for, so in development the file is now kept in
+`apps/web/.dev-media` (gitignored) and served from `/api/dev-media/<file>`; new
+uploads display normally. Photos saved before that change still point at
+`res.cloudinary.com/fake/...` and cannot load — delete and re-upload them. To use
+the real uploader, set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and
+`CLOUDINARY_API_SECRET` in `apps/api/.env` and restart the API; production always
+uploads to Cloudinary and never writes to `.dev-media`.
+
 ## When a dev port is already in use
 
 `npm run dev` starts two processes: the API on `:4000` and Next on `:3000`. If a

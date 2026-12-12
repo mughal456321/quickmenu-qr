@@ -9,23 +9,30 @@ export interface UploadedImage {
  * Direct browser-to-Cloudinary upload (FR-09). The API only signs the request,
  * so image bytes never pass through our server.
  *
- * In test mode the API returns a `fake-cloud` signature; we then register a
- * deterministic placeholder URL so Playwright can exercise the flow without a
- * Cloudinary account.
+ * Without Cloudinary keys the API returns a `fake-cloud` signature because
+ * there is no account to sign for. A made-up Cloudinary URL never loads, so the
+ * photo showed the first-letter fallback; development instead posts the file to
+ * `/api/dev-media`, which stores it on disk and serves it from the web origin
+ * (D-95). Production always uses the real Cloudinary account.
  */
 export async function uploadImage(
   signature: UploadSignature,
   file: File
 ): Promise<UploadedImage> {
   if (signature.cloudName === "fake-cloud") {
-    const id =
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : `${Date.now()}-${file.name}`;
-    const publicId = `${signature.folder}/${id}`;
+    const body = new FormData();
+    body.append("file", file);
+    const response = await fetch("/api/dev-media", { method: "POST", body });
+    if (!response.ok) {
+      throw new Error("The photo could not be stored in the development media folder.");
+    }
+    const result = (await response.json()) as { fileName?: string; url?: string };
+    if (!result.fileName || !result.url) {
+      throw new Error("The development media route returned an unexpected response.");
+    }
     return {
-      publicId,
-      url: `https://res.cloudinary.com/fake/image/upload/${publicId}.jpg`,
+      publicId: `${signature.folder}/${result.fileName}`,
+      url: result.url,
     };
   }
 

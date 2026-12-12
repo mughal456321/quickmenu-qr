@@ -299,10 +299,28 @@ export const itemAvailabilitySchema = z
   .object({ isAvailable: z.boolean() })
   .strict();
 
+/**
+ * A stored photo URL is either absolute (Cloudinary) or an origin-relative path
+ * (`/api/dev-media/...`, used by the development-only media route in D-95), so
+ * development photos survive the laptop's LAN address changing. `//host` is
+ * rejected because it would be a protocol-relative external URL.
+ */
+const imageUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(
+    (value) =>
+      value.startsWith("/")
+        ? !value.startsWith("//")
+        : z.string().url().safeParse(value).success,
+    "url must be a valid URL."
+  );
+
 export const itemImageSchema = z
   .object({
     publicId: z.string().trim().min(1, "publicId is required.").max(255),
-    url: z.string().url("url must be a valid URL.").max(500),
+    url: imageUrlSchema,
     displayOrder: z.number().int().min(0).max(10).optional(),
   })
   .strict();
