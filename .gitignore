@@ -18,3 +18,6 @@ blob-report/
 .pgdata/
 .dev-media/
 *.zip
+__pycache__/
+*.pyc
+~$*

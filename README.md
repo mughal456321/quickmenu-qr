@@ -313,7 +313,7 @@ to `:3001` and a phone on the Wi-Fi still log in; production keeps the strict
 - `GET /api/v1/health` returns `{ "data": { "status": "ok", "db": "up", "jobs": { "queued": 0, "failed": 0 } } }`.
 - Migrations create all 12 tables, indexes, and the `trg_limit_item_images`
   trigger; `npm run db:reset && npm run db:seed` is repeatable.
-- API: 287 tests (262 API, 4 shared, 21 web) covering FR-01..FR-35, NFR-S2..S8,
+- API: 290 tests (265 API, 4 shared, 21 web) covering FR-01..FR-35, NFR-S2..S8,
   NFR-R4/R5, with coverage above 96% statements (86% branches).
 - Web: 21 unit tests for the cart, filters, kitchen board and image delivery.
 - Playwright: customer order flow, owner menu/table/QR flow, kitchen real-time
@@ -325,6 +325,15 @@ to `:3001` and a phone on the Wi-Fi still log in; production keeps the strict
 - `npm run lint`, `npm run typecheck`, `npm test` and `npm run build` pass.
 - CI: `.github/workflows/ci.yml` at the repository root; the application lives
   at the root too, so no nested working directory is needed.
+
+## Final report
+
+The final year project report is generated from the repository evidence with
+`python scripts/build_final_report.py`. It writes
+`docs/deliverables/QuickMenuQR_Final_Report.docx`; the PDF beside it is exported
+from Word. The generator reads the diagrams in `docs/diagrams/`, the screenshots
+in `docs/week6/`, and the measured results in `docs/NFR_RESULTS.md` and
+`docs/NFR_LOAD_RESULTS.json`.
 
 ## Phases
 
