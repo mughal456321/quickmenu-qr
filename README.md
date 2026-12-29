@@ -45,7 +45,8 @@ QuickMenuQR/
 ├── docs/                          # SRS, architecture, API contract, runbook
 ├── e2e/                           # Playwright flows
 ├── loadtest/                      # local and k6 load probes
-└── render.yaml (repo root)        # Render blueprint for the API
+├── railway.json (repo root)       # Railway config for the API
+└── render.yaml (repo root)        # Render blueprint (alternative, not active)
 ```
 
 ## Prerequisites
@@ -295,15 +296,21 @@ to `:3001` and a phone on the Wi-Fi still log in; production keeps the strict
 
 ## Deployment
 
-- **API:** Render web service from `render.yaml` in the repository root. Build
-  `npm ci && npm run build:shared && npm run build:api`; pre-deploy
-  `npm run db:migrate`; start `node apps/api/dist/server.js`; health check
-  `/api/v1/health`. Staging auto-deploys from `main`; production is promoted
-  manually.
-- **Web:** Vercel project with root directory
-  `apps/web` and
-  `NEXT_PUBLIC_API_URL=https://api.<domain>/api/v1`.
-- **Database:** managed PostgreSQL in the same region, daily backups.
+- **API + database:** Railway project `quickmenu-qr` (Free plan):
+  `quickmenu-api` service from `railway.json` and `Postgres` 18 (500 MB volume).
+  Node 22 (`.node-version`); build
+  `npm install --include=dev --no-audit --no-fund && npm run build:shared && npm run build:api`;
+  start `node apps/api/dist/server.js`; health check `/api/v1/health`;
+  migrations run at startup. Pushes to `master` auto-deploy via the GitHub
+  integration. Live at `https://quickmenu-api-production.up.railway.app`.
+- **Web:** Vercel project `quickmenu-web` with root directory `apps/web` and
+  `NEXT_PUBLIC_API_URL=https://quickmenu-api-production.up.railway.app/api/v1`
+  (Production and Preview). Live at `https://quickmenu-web.vercel.app`.
+- **Seed:** the live demo is seeded with `npm run db:seed` (Cafe Aroma).
+- Railway Free services sleep when idle and wake on the first request, so the
+  first load after a quiet period can take a few seconds.
+- `render.yaml` is kept as an alternative blueprint for Render paid plans; the
+  active deployment is Vercel + Railway.
 - Set every variable in `.env.example`; never commit secrets.
 
 `docs/RUNBOOK.md` has the full checklist, rollback and restore drill.
