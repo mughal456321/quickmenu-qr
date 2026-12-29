@@ -38,7 +38,7 @@
     "db:local": "node scripts/dev-db.mjs",
     "db:stats": "node scripts/db-stats.mjs",
     "db:console": "node scripts/db-console.mjs",
-    "prepare": "husky"
+    "prepare": "husky || true"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",
