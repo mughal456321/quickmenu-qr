@@ -1,82 +1,32 @@
 # Render blueprint - QuickMenu QR API
 #
+# Single production deployment: one Free web service and one Free Postgres
+# database. The API runs pending SQL migrations at startup, so no pre-deploy
+# command is needed (pre-deploy commands are not available on Free instances).
+#
 # The API is built from the monorepo root, so rootDir is the repository root
 # and commands use workspace scripts. The web app is deployed separately on
 # Vercel (root directory: apps/web).
 #
-# Apply with: Render Dashboard -> New -> Blueprint -> select this repository.
-# Fill every `sync: false` variable in the dashboard before the first deploy.
+# Apply with: Render Dashboard -> New -> Blueprint -> select this repository,
+# or `render blueprints create`. Fill every `sync: false` variable; the two
+# required ones are FRONTEND_ORIGIN and PUBLIC_MENU_BASE_URL.
 
 services:
   - type: web
-    name: quickmenu-api-staging
+    name: quickmenu-api-production
     runtime: node
-    plan: starter
+    plan: free
     region: singapore
     rootDir: .
-    buildCommand: npm ci && npm run build:shared && npm run build:api
-    preDeployCommand: npm run db:migrate
+    # --include=dev keeps tsup/tsx available even though NODE_ENV=production.
+    buildCommand: npm ci --include=dev && npm run build:shared && npm run build:api
     startCommand: node apps/api/dist/server.js
     healthCheckPath: /api/v1/health
     autoDeploy: true
-    numInstances: 1
     envVars:
-      - key: NODE_ENV
-        value: staging
-      - key: DB_POOL_MAX
-        value: "50"
-      - key: DATABASE_URL
-        fromDatabase:
-          name: quickmenu-db-staging
-          property: connectionString
-      - key: JWT_ACCESS_SECRET
-        generateValue: true
-      - key: JWT_REFRESH_SECRET
-        generateValue: true
-      - key: TRACKING_SECRET
-        generateValue: true
-      - key: FRONTEND_ORIGIN
-        sync: false
-      - key: PUBLIC_MENU_BASE_URL
-        sync: false
-      - key: CLOUDINARY_CLOUD_NAME
-        sync: false
-      - key: CLOUDINARY_API_KEY
-        sync: false
-      - key: CLOUDINARY_API_SECRET
-        sync: false
-      - key: TRANSLATION_PROVIDER
-        value: fake
-      - key: TRANSLATION_API_KEY
-        sync: false
-      - key: MAIL_TRANSPORT
-        value: console
-      - key: SMTP_HOST
-        sync: false
-      - key: SMTP_PORT
-        sync: false
-      - key: SMTP_USER
-        sync: false
-      - key: SMTP_PASSWORD
-        sync: false
-      - key: SENTRY_DSN
-        sync: false
-
-  # Production is deliberately manual: promote a tested staging build by
-  # deploying the same commit from the dashboard.
-  - type: web
-    name: quickmenu-api-production
-    runtime: node
-    plan: starter
-    region: singapore
-    rootDir: .
-    buildCommand: npm ci && npm run build:shared && npm run build:api
-    preDeployCommand: npm run db:migrate
-    startCommand: node apps/api/dist/server.js
-    healthCheckPath: /api/v1/health
-    autoDeploy: false
-    numInstances: 1
-    envVars:
+      - key: NODE_VERSION
+        value: "24.13.0"
       - key: NODE_ENV
         value: production
       - key: DB_POOL_MAX
@@ -105,23 +55,30 @@ services:
         value: fake
       - key: TRANSLATION_API_KEY
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.0-flash
+      - key: GEMINI_DAILY_CALL_LIMIT
+        value: "500"
       - key: MAIL_TRANSPORT
         value: console
+      - key: MAIL_FROM
+        value: "QuickMenu QR <no-reply@quickmenu.local>"
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT
         sync: false
       - key: SMTP_USER
         sync: false
-      - key: SMTP_PASSWORD
+      - key: SMTP_PASS
         sync: false
       - key: SENTRY_DSN
         sync: false
 
 databases:
-  - name: quickmenu-db-staging
-    plan: basic-1gb
-    region: singapore
+  # Free Postgres expires 30 days after creation (1 GB, no backups). Upgrade
+  # the database's compute plan in the dashboard before then to keep the data.
   - name: quickmenu-db-production
-    plan: basic-1gb
+    plan: free
     region: singapore
